@@ -3,7 +3,7 @@ import api from '../services/api';
 import { AuthContext } from '../context/AuthContext';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { Container, Row, Col, Navbar, Nav, Button, Modal, Offcanvas, Collapse } from 'react-bootstrap';
-import { LayoutDashboard, Users, ShoppingCart, LogOut, Settings, ClipboardList, UserCheck, Receipt, Package, FileText, Menu, Clock, ChevronDown, ChevronRight } from 'lucide-react';
+import { LayoutDashboard, Users, ShoppingCart, LogOut, Settings, ClipboardList, UserCheck, Receipt, Package, FileText, Menu, Clock, ChevronDown, ChevronRight, ReceiptIndianRupee } from 'lucide-react';
 import NotificationBell from './NotificationBell';
 
 const Layout = ({ children }) => {
@@ -63,6 +63,9 @@ const Layout = ({ children }) => {
           <NavLink to="/quotation" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setShowMobileMenu(false)}>
             <FileText className="me-3" size={20} /> Quotation
           </NavLink>
+          <NavLink to="/gst-billing" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setShowMobileMenu(false)}>
+            <ReceiptIndianRupee className="me-3" size={20} /> GST Billing
+          </NavLink>
           <NavLink to="/admin/expenses" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setShowMobileMenu(false)}>
             <Receipt className="me-3" size={20} /> Expenses
           </NavLink>
@@ -101,6 +104,11 @@ const Layout = ({ children }) => {
           {(!user.accessiblePages || user.accessiblePages.includes('Quotation')) && (
             <NavLink to="/quotation" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setShowMobileMenu(false)}>
               <FileText className="me-3" size={20} /> Quotation
+            </NavLink>
+          )}
+          {(user.accessiblePages && user.accessiblePages.includes('GST Billing')) && (
+            <NavLink to="/gst-billing" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`} onClick={() => setShowMobileMenu(false)}>
+              <ReceiptIndianRupee className="me-3" size={20} /> GST Billing
             </NavLink>
           )}
           {(user.accessiblePages && (user.accessiblePages.includes('Stock Management') || user.accessiblePages.includes('Manage Stock'))) && (

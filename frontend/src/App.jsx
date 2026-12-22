@@ -17,6 +17,7 @@ import ExpenseHistory from './pages/ExpenseHistory';
 import PaymentMethodDetails from './pages/PaymentMethodDetails';
 import ManageStack from './pages/ManageStack';
 import Quotation from './pages/Quotation';
+import GstBilling from './pages/GstBilling';
 import AttendanceDashboard from './pages/AttendanceDashboard';
 import MyAttendance from './pages/MyAttendance';
 import MonthlyAttendance from './pages/MonthlyAttendance';
@@ -120,6 +121,7 @@ function App() {
         <Route path="/client-orders" element={<PrivateRoute requiredPage="Clients"><ClientOrders /></PrivateRoute>} />
         <Route path="/orders/:id" element={<PrivateRoute><OrderDetails /></PrivateRoute>} />
         <Route path="/quotation" element={<PrivateRoute requiredPage="Quotation"><Quotation /></PrivateRoute>} />
+        <Route path="/gst-billing" element={<PrivateRoute requiredPage="GST Billing"><GstBilling /></PrivateRoute>} />
         <Route path="/notifications" element={<PrivateRoute><Notifications /></PrivateRoute>} />
         
         {/* Catch-all Route */}
