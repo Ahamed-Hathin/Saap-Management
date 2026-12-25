@@ -4,6 +4,8 @@ const round2 = (num) => Math.round((Number(num) + Number.EPSILON) * 100) / 100;
 
 const normalizeBillPayload = (body) => {
   const companyName = (body.companyName || '').trim();
+  const companyGstNumber = (body.companyGstNumber || '').trim().toUpperCase();
+  const phoneNumber = (body.phoneNumber || '').trim();
   const rawItems = Array.isArray(body.items) ? body.items : [];
 
   const items = rawItems.map((it, idx) => {
@@ -35,6 +37,8 @@ const normalizeBillPayload = (body) => {
 
   return {
     companyName,
+    companyGstNumber,
+    phoneNumber,
     billDate: body.billDate ? new Date(body.billDate) : new Date(),
     items,
     total,
@@ -152,6 +156,8 @@ const updateGstBill = async (req, res) => {
     }
 
     existing.companyName = normalized.companyName;
+    existing.companyGstNumber = normalized.companyGstNumber;
+    existing.phoneNumber = normalized.phoneNumber;
     existing.billDate = req.body.billDate ? normalized.billDate : existing.billDate;
     existing.items = normalized.items;
     existing.total = normalized.total;

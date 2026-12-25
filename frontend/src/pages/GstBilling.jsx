@@ -1,14 +1,14 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import Layout from '../components/Layout';
 import { Card, Table, Button, Modal, Form, Alert } from 'react-bootstrap';
 import { Plus, Trash2, Download, Printer, Eye, Edit, Search, ReceiptIndianRupee } from 'lucide-react';
 import Swal from 'sweetalert2';
 import html2canvas from 'html2canvas';
 import api from '../services/api';
-import sappLogo from '../assets/Sapp Logo.jpg.jpeg';
-import signatureImg from '../assets/Sign.png';
 
 const round2 = (num) => Math.round((Number(num) + Number.EPSILON) * 100) / 100;
+
+const normalizePhone = (val) => String(val || '').replace(/\D/g, '');
 
 const formatCurrency = (val) => {
   const num = Number(val) || 0;
@@ -20,7 +20,7 @@ const formatDateDisplay = (dateStr) => {
   return new Date(dateStr).toLocaleDateString('en-GB', {
     timeZone: 'Asia/Kolkata',
     day: '2-digit',
-    month: 'short',
+    month: '2-digit',
     year: 'numeric',
   });
 };
@@ -53,328 +53,469 @@ const calculateBillTotals = (items, discountInput, gstInput) => {
   return { total, discount, taxableAmount, gstPercentage, gstAmount, grandTotal };
 };
 
-// Reusable SAPP Creation GST Invoice Markup
+const formatAmount2 = (val) => {
+  const num = Number(val) || 0;
+  return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+
+const formatBillDateDash = (dateStr) => {
+  if (!dateStr) return '-';
+  return new Date(dateStr)
+    .toLocaleDateString('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    })
+    .replace(/\//g, '-');
+};
+
+const numberToIndianWords = (amount) => {
+  const ones = [
+    '', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE',
+    'TEN', 'ELEVEN', 'TWELVE', 'THIRTEEN', 'FOURTEEN', 'FIFTEEN', 'SIXTEEN',
+    'SEVENTEEN', 'EIGHTEEN', 'NINETEEN',
+  ];
+  const tens = ['', '', 'TWENTY', 'THIRTY', 'FORTY', 'FIFTY', 'SIXTY', 'SEVENTY', 'EIGHTY', 'NINETY'];
+
+  const twoDigits = (n) => {
+    if (n < 20) return ones[n];
+    const t = Math.floor(n / 10);
+    const o = n % 10;
+    return o ? `${tens[t]}-${ones[o]}` : tens[t];
+  };
+
+  const threeDigits = (n) => {
+    const h = Math.floor(n / 100);
+    const r = n % 100;
+    if (!h) return twoDigits(r);
+    return r ? `${ones[h]} HUNDRED ${twoDigits(r)}` : `${ones[h]} HUNDRED`;
+  };
+
+  const convertInt = (num) => {
+    if (num === 0) return 'ZERO';
+    const crore = Math.floor(num / 10000000);
+    const lakh = Math.floor((num % 10000000) / 100000);
+    const thousand = Math.floor((num % 100000) / 1000);
+    const rest = num % 1000;
+    const parts = [];
+    if (crore) parts.push(`${convertInt(crore)} CRORE`);
+    if (lakh) parts.push(`${twoDigits(lakh)} LAKH`);
+    if (thousand) parts.push(`${twoDigits(thousand)} THOUSAND`);
+    if (rest) parts.push(threeDigits(rest));
+    return parts.join(' ');
+  };
+
+  const rounded = round2(Math.max(0, Number(amount) || 0));
+  const rupees = Math.floor(rounded);
+  const paise = Math.round((rounded - rupees) * 100);
+
+  if (paise > 0) {
+    return `${convertInt(rupees)} RS AND ${twoDigits(paise)} PAISE /`;
+  }
+  return `${convertInt(rupees)} RS /`;
+};
+
+// Reusable SAPP Creation GST Invoice Markup (matching printed bill layout)
 const GstInvoiceSheet = React.forwardRef(({ bill }, ref) => {
   if (!bill) return null;
 
   const items = bill.items || [];
   const totals = {
-    total: bill.total ?? 0,
-    discount: bill.discount ?? 0,
-    taxableAmount: bill.taxableAmount ?? Math.max(0, (bill.total ?? 0) - (bill.discount ?? 0)),
-    gstPercentage: bill.gstPercentage ?? 18,
-    gstAmount: bill.gstAmount ?? 0,
-    grandTotal: bill.grandTotal ?? 0,
+    total: round2(bill.total ?? 0),
+    discount: round2(bill.discount ?? 0),
+    taxableAmount: round2(bill.taxableAmount ?? Math.max(0, (bill.total ?? 0) - (bill.discount ?? 0))),
+    gstPercentage: Number(bill.gstPercentage ?? 18),
+    gstAmount: round2(bill.gstAmount ?? 0),
+    grandTotal: round2(bill.grandTotal ?? 0),
   };
+
+  const halfGstRate = round2(totals.gstPercentage / 2);
+  const cgstAmount = round2(totals.gstAmount / 2);
+  const sgstAmount = round2(totals.gstAmount - cgstAmount);
+
+  const monoFont = '"Courier New", Courier, monospace';
+  const oliveFrame = '#9db92a';
+  const oliveBadge = '#8ba325';
+  const creamBg = '#f3efcf';
+  const darkOlive = '#2c2f14';
 
   return (
     <div
       ref={ref}
       style={{
         width: '794px',
-        minHeight: '1123px',
-        backgroundColor: '#ffffff',
-        padding: '36px 44px',
-        fontFamily: '"Times New Roman", Times, serif',
-        color: '#000',
+        minHeight: '1080px',
+        backgroundColor: oliveFrame,
+        padding: '18px 18px 14px 18px',
+        fontFamily: 'Georgia, "Times New Roman", serif',
+        color: '#111111',
         display: 'flex',
         flexDirection: 'column',
+        boxSizing: 'border-box',
       }}
     >
-      {/* Header */}
-      <div style={{ position: 'relative', display: 'flex', justifyContent: 'center', alignItems: 'flex-start' }}>
+      {/* Cream Inner Bill Sheet */}
+      <div
+        style={{
+          backgroundColor: creamBg,
+          border: `1px solid ${darkOlive}`,
+          display: 'flex',
+          flexDirection: 'column',
+          flexGrow: 1,
+          padding: '14px 18px 12px 18px',
+          boxSizing: 'border-box',
+        }}
+      >
+        {/* Top Header Row: GST No | SAPP Creation Logo | Cell & PH */}
         <div
           style={{
-            position: 'absolute',
-            left: 0,
-            color: '#151965',
-            fontStyle: 'italic',
-            fontWeight: 'bold',
-            fontFamily: '"Brush Script MT", cursive',
-            fontSize: '16px',
-            paddingTop: '10px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            marginBottom: '4px',
           }}
         >
-          Prop. Praveen kumar
+          <div
+            style={{
+              width: '28%',
+              textAlign: 'center',
+              fontWeight: 'bold',
+              fontSize: '15px',
+              lineHeight: '1.35',
+              paddingTop: '10px',
+            }}
+          >
+            <div>GST No:</div>
+            <div style={{ letterSpacing: '0.3px' }}>33CAPPP6674J1ZZ</div>
+          </div>
+
+          <div style={{ width: '44%', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+            <svg width="218" height="62" viewBox="0 0 218 62" xmlns="http://www.w3.org/2000/svg" aria-label="SAPP">
+              <defs>
+                <filter id="sappCircleShadow" x="-10%" y="-10%" width="125%" height="130%">
+                  <feDropShadow dx="1" dy="2" stdDeviation="1.5" floodColor="#552211" floodOpacity="0.4" />
+                </filter>
+                <linearGradient id="sappGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor="#ee683f" />
+                  <stop offset="100%" stopColor="#d94222" />
+                </linearGradient>
+              </defs>
+              {[
+                { cx: 34, label: 'S' },
+                { cx: 83, label: 'A' },
+                { cx: 132, label: 'P' },
+                { cx: 181, label: 'P' },
+              ].map((c) => (
+                <g key={c.cx} filter="url(#sappCircleShadow)">
+                  <circle cx={c.cx} cy="30" r="25.5" fill="url(#sappGrad)" stroke="#a8331a" strokeWidth="1" />
+                  <text
+                    x={c.cx}
+                    y="40.5"
+                    textAnchor="middle"
+                    fill="#ffffff"
+                    fontSize="30"
+                    fontWeight="500"
+                    fontFamily="Arial, Helvetica, sans-serif"
+                  >
+                    {c.label}
+                  </text>
+                </g>
+              ))}
+            </svg>
+            <div
+              style={{
+                color: '#c93822',
+                fontFamily: '"Brush Script MT", "Segoe Script", cursive',
+                fontSize: '30px',
+                fontWeight: 'bold',
+                lineHeight: '0.9',
+                marginTop: '-4px',
+                marginBottom: '4px',
+              }}
+            >
+              Creation
+            </div>
+          </div>
+
+          <div
+            style={{
+              width: '28%',
+              textAlign: 'right',
+              fontWeight: 'bold',
+              fontSize: '14px',
+              lineHeight: '1.35',
+              paddingTop: '6px',
+            }}
+          >
+            <div style={{ textAlign: 'center', marginLeft: 'auto', display: 'inline-block' }}>
+              <div>Cell:</div>
+              <div>+91 88833 72047</div>
+              <div style={{ fontSize: '13px' }}>PH: 0431-4010547</div>
+            </div>
+          </div>
         </div>
-        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-          <img
-            src={sappLogo}
-            alt="SAPP Creation Logo"
-            style={{ maxWidth: '340px', maxHeight: '115px', objectFit: 'contain' }}
-          />
+
+        {/* Tagline & Address */}
+        <div style={{ textAlign: 'center', marginBottom: '6px' }}>
+          <div
+            style={{
+              fontSize: '12.5px',
+              fontWeight: 'bold',
+              letterSpacing: '1.2px',
+              color: '#1b1d0f',
+              fontFamily: '"Trebuchet MS", Arial, sans-serif',
+            }}
+          >
+            THE SUPERLATIVE WEDDING SHOP IN TRICHY
+          </div>
           <div
             style={{
               fontSize: '13px',
-              color: '#151965',
-              marginTop: '4px',
-              maxWidth: '460px',
-              lineHeight: '1.3',
-              fontWeight: '500',
+              fontWeight: 'bold',
+              color: '#1b1d0f',
+              letterSpacing: '0.2px',
+              marginTop: '2px',
+              fontFamily: 'Arial, Helvetica, sans-serif',
             }}
           >
-            Wedding Invitation, Multicolor Designing, Visiting Card, Id Cards, Non Woven Bags &amp; Offset Printing,
-            Notice, Bookwork, Flex, &amp; Calendar.
+            NO.3/4, SHOP NO.3, 1ST FLOOR, ALAMTOWER, ALLIMAL ST, TRICHY - 8. TAMILNADU
           </div>
         </div>
+
+        {/* CASH / CREDIT BILL pill */}
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '2px', marginBottom: '10px' }}>
+          <div
+            style={{
+              backgroundColor: oliveBadge,
+              color: '#ffffff',
+              fontWeight: 'bold',
+              fontStyle: 'italic',
+              fontSize: '13px',
+              letterSpacing: '0.8px',
+              padding: '3px 22px',
+              borderRadius: '999px',
+              fontFamily: 'Arial, Helvetica, sans-serif',
+            }}
+          >
+            CASH / CREDIT BILL
+          </div>
+        </div>
+
+        {/* Metadata Block */}
         <div
           style={{
-            position: 'absolute',
-            right: 0,
-            color: '#151965',
-            fontSize: '13px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            fontFamily: monoFont,
+            fontSize: '14.5px',
             fontWeight: 'bold',
-            textAlign: 'right',
-            fontFamily: 'Arial, sans-serif',
-            paddingTop: '10px',
+            lineHeight: '1.55',
+            marginBottom: '10px',
           }}
         >
-          <div>Ph : 0431-4010547</div>
-          <div>Cell : 88833 72047</div>
-          <div style={{ fontWeight: 'bold', fontSize: '11px' }}>sappcreation.tpj@gmail.com</div>
-        </div>
-      </div>
-
-      {/* Address bar */}
-      <div style={{ marginTop: '10px' }}>
-        <div
-          style={{
-            borderTop: '1px solid #c93329',
-            borderBottom: '3px solid #c93329',
-            padding: '5px 0',
-            textAlign: 'center',
-          }}
-        >
-          <span style={{ color: '#151965', fontWeight: 'bold', fontSize: '14px', fontStyle: 'italic' }}>
-            No.3/4, Shop No.03, 1st Floor, Alam Tower, Allimal St, Trichy - 8.
-          </span>
-        </div>
-        <div style={{ height: '5px', backgroundColor: '#c93329', marginTop: '2px' }} />
-      </div>
-
-      {/* Title */}
-      <div
-        style={{
-          textAlign: 'center',
-          marginTop: '14px',
-          fontSize: '18px',
-          fontWeight: 'bold',
-          color: '#151965',
-          letterSpacing: '1.5px',
-          fontFamily: 'Arial, sans-serif',
-        }}
-      >
-        TAX INVOICE
-      </div>
-
-      {/* GST / Invoice Meta */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          marginTop: '12px',
-          padding: '12px 14px',
-          border: '1px solid #151965',
-          borderRadius: '4px',
-          fontFamily: 'Arial, sans-serif',
-          fontSize: '13px',
-        }}
-      >
-        <div>
-          <div style={{ color: '#c93329', fontWeight: 'bold', fontSize: '14px', marginBottom: '6px' }}>
-            GST No: 33CAPPP6674J1ZZ
+          <div style={{ width: '62%' }}>
+            <div style={{ display: 'flex' }}>
+              <span style={{ width: '90px', flexShrink: 0 }}>Bill NO</span>
+              <span style={{ marginRight: '8px' }}>:</span>
+              <span>{bill.billNumber}</span>
+            </div>
+            <div style={{ display: 'flex' }}>
+              <span style={{ width: '90px', flexShrink: 0 }}>NAME</span>
+              <span style={{ marginRight: '8px' }}>:</span>
+              <span>{bill.companyName}</span>
+            </div>
+            {bill.companyGstNumber && (
+              <div style={{ display: 'flex', marginTop: '6px' }}>
+                <span style={{ width: '90px', flexShrink: 0 }}>GSTNo</span>
+                <span style={{ marginRight: '8px' }}>:</span>
+                <span>{bill.companyGstNumber}</span>
+              </div>
+            )}
           </div>
-          <div style={{ color: '#151965', fontWeight: 'bold', marginBottom: '2px' }}>Bill To:</div>
-          <div style={{ fontSize: '15px', fontWeight: 'bold', color: '#111' }}>{bill.companyName}</div>
-        </div>
-        <div style={{ textAlign: 'right' }}>
-          <div style={{ color: '#151965', fontWeight: 'bold', fontSize: '14px', marginBottom: '4px' }}>
-            Invoice No: <span style={{ color: '#111' }}>{bill.billNumber}</span>
-          </div>
-          <div style={{ color: '#151965', fontWeight: 'bold', fontSize: '13px' }}>
-            Date:{' '}
-            <span style={{ color: '#111' }}>
-              {new Date(bill.billDate || bill.createdAt).toLocaleDateString('en-GB', {
-                timeZone: 'Asia/Kolkata',
-              })}
-            </span>
+
+          <div style={{ width: '36%' }}>
+            <div style={{ display: 'flex' }}>
+              <span style={{ width: '78px', flexShrink: 0 }}>DATE</span>
+              <span style={{ marginRight: '8px' }}>:</span>
+              <span>{formatBillDateDash(bill.billDate || bill.createdAt)}</span>
+            </div>
+            <div style={{ display: 'flex' }}>
+              <span style={{ width: '78px', flexShrink: 0 }}>Mobile</span>
+              <span style={{ marginRight: '8px' }}>:</span>
+              <span>{bill.phoneNumber || '-'}</span>
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Items Table */}
-      <div style={{ marginTop: '20px', flexGrow: 1, fontFamily: 'Arial, sans-serif' }}>
-        <table
-          style={{
-            width: '100%',
-            borderCollapse: 'collapse',
-            fontSize: '13px',
-          }}
-        >
-          <thead>
-            <tr style={{ backgroundColor: '#151965', color: '#ffffff' }}>
-              <th style={{ padding: '10px 8px', border: '1px solid #151965', textAlign: 'center', width: '7%' }}>
-                S.No
-              </th>
-              <th style={{ padding: '10px 8px', border: '1px solid #151965', textAlign: 'left', width: '20%' }}>
-                Item
-              </th>
-              <th style={{ padding: '10px 8px', border: '1px solid #151965', textAlign: 'left', width: '26%' }}>
-                Description
-              </th>
-              <th style={{ padding: '10px 8px', border: '1px solid #151965', textAlign: 'center', width: '12%' }}>
-                HSN Code
-              </th>
-              <th style={{ padding: '10px 8px', border: '1px solid #151965', textAlign: 'right', width: '12%' }}>
-                Rate
-              </th>
-              <th style={{ padding: '10px 8px', border: '1px solid #151965', textAlign: 'center', width: '9%' }}>
-                Qty
-              </th>
-              <th style={{ padding: '10px 8px', border: '1px solid #151965', textAlign: 'right', width: '14%' }}>
-                Amount
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((it, idx) => (
-              <tr key={it._id || idx} style={{ backgroundColor: idx % 2 === 1 ? '#f8f9fc' : '#ffffff' }}>
-                <td style={{ padding: '9px 8px', border: '1px solid #cbd5e1', textAlign: 'center' }}>
-                  {it.serialNumber || idx + 1}
-                </td>
-                <td style={{ padding: '9px 8px', border: '1px solid #cbd5e1', fontWeight: '600' }}>{it.item}</td>
-                <td style={{ padding: '9px 8px', border: '1px solid #cbd5e1', whiteSpace: 'pre-wrap' }}>
-                  {it.description || '-'}
-                </td>
-                <td style={{ padding: '9px 8px', border: '1px solid #cbd5e1', textAlign: 'center' }}>
-                  {it.hsnCode || '-'}
-                </td>
-                <td style={{ padding: '9px 8px', border: '1px solid #cbd5e1', textAlign: 'right' }}>
-                  {formatCurrency(it.rate)}
-                </td>
-                <td style={{ padding: '9px 8px', border: '1px solid #cbd5e1', textAlign: 'center' }}>
-                  {it.quantity}
-                </td>
-                <td
-                  style={{
-                    padding: '9px 8px',
-                    border: '1px solid #cbd5e1',
-                    textAlign: 'right',
-                    fontWeight: '600',
-                  }}
-                >
-                  {formatCurrency(it.amount)}
-                </td>
+        {/* Items Table (clean top/bottom horizontal lines like printed bill) */}
+        <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', fontFamily: monoFont }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14.5px' }}>
+            <thead>
+              <tr
+                style={{
+                  borderTop: '1.5px solid #222222',
+                  borderBottom: '1.5px solid #222222',
+                  fontWeight: 'bold',
+                }}
+              >
+                <th style={{ padding: '5px 4px', textAlign: 'left', width: '9%' }}>SlNo</th>
+                <th style={{ padding: '5px 6px', textAlign: 'left', width: '53%' }}>ITEMS</th>
+                <th style={{ padding: '5px 6px', textAlign: 'right', width: '12%' }}>RATE</th>
+                <th style={{ padding: '5px 6px', textAlign: 'right', width: '10%' }}>QTY</th>
+                <th style={{ padding: '5px 4px', textAlign: 'right', width: '16%' }}>AMOUNT</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-
-        {/* Summary Box */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '20px' }}>
-          <table style={{ width: '320px', borderCollapse: 'collapse', fontSize: '14px' }}>
+            </thead>
             <tbody>
-              <tr>
-                <td style={{ padding: '8px 12px', border: '1px solid #cbd5e1', color: '#334155', fontWeight: '600' }}>
-                  Total
-                </td>
-                <td style={{ padding: '8px 12px', border: '1px solid #cbd5e1', textAlign: 'right', fontWeight: '600' }}>
-                  {formatCurrency(totals.total)}
-                </td>
-              </tr>
-              <tr>
-                <td style={{ padding: '8px 12px', border: '1px solid #cbd5e1', color: '#334155', fontWeight: '600' }}>
-                  Discount
-                </td>
-                <td style={{ padding: '8px 12px', border: '1px solid #cbd5e1', textAlign: 'right', fontWeight: '600' }}>
-                  - {formatCurrency(totals.discount)}
-                </td>
-              </tr>
-              {totals.discount > 0 && (
-                <tr>
-                  <td
-                    style={{
-                      padding: '8px 12px',
-                      border: '1px solid #cbd5e1',
-                      color: '#334155',
-                      fontWeight: '600',
-                      backgroundColor: '#f8f9fc',
-                    }}
-                  >
-                    Taxable Amount
-                  </td>
-                  <td
-                    style={{
-                      padding: '8px 12px',
-                      border: '1px solid #cbd5e1',
-                      textAlign: 'right',
-                      fontWeight: '600',
-                      backgroundColor: '#f8f9fc',
-                    }}
-                  >
-                    {formatCurrency(totals.taxableAmount)}
-                  </td>
-                </tr>
-              )}
-              <tr>
-                <td style={{ padding: '8px 12px', border: '1px solid #cbd5e1', color: '#334155', fontWeight: '600' }}>
-                  GST ({totals.gstPercentage}%)
-                </td>
-                <td style={{ padding: '8px 12px', border: '1px solid #cbd5e1', textAlign: 'right', fontWeight: '600' }}>
-                  {formatCurrency(totals.gstAmount)}
-                </td>
-              </tr>
-              <tr style={{ backgroundColor: '#151965', color: '#ffffff' }}>
-                <td style={{ padding: '10px 12px', border: '1px solid #151965', fontWeight: 'bold', fontSize: '16px' }}>
-                  Grand Total
-                </td>
-                <td
-                  style={{
-                    padding: '10px 12px',
-                    border: '1px solid #151965',
-                    textAlign: 'right',
-                    fontWeight: 'bold',
-                    fontSize: '16px',
-                  }}
-                >
-                  {formatCurrency(totals.grandTotal)}
-                </td>
-              </tr>
+              {items.map((it, idx) => {
+                const itemLabel = [it.item, it.description].filter(Boolean).join(' - ');
+                return (
+                  <tr key={it._id || idx} style={{ verticalAlign: 'top', fontWeight: 'bold' }}>
+                    <td style={{ padding: '8px 4px', textAlign: 'left' }}>{it.serialNumber || idx + 1}</td>
+                    <td style={{ padding: '8px 6px', textAlign: 'left', whiteSpace: 'pre-wrap' }}>
+                      <div>{itemLabel || '-'}</div>
+                      {it.hsnCode && (
+                        <div style={{ fontSize: '12px', fontWeight: 'normal', color: '#333' }}>
+                          HSN: {it.hsnCode}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ padding: '8px 6px', textAlign: 'right' }}>{formatAmount2(it.rate)}</td>
+                    <td style={{ padding: '8px 6px', textAlign: 'right' }}>{it.quantity}</td>
+                    <td style={{ padding: '8px 4px', textAlign: 'right' }}>{formatAmount2(it.amount)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
+
+          {/* Blank space matching physical bill */}
+          <div style={{ flexGrow: 1, minHeight: '280px' }} />
+
+          {/* Totals Section */}
+          <div
+            style={{
+              borderTop: '1.5px solid #222222',
+              paddingTop: '10px',
+              paddingBottom: '10px',
+              display: 'flex',
+              justifyContent: 'flex-end',
+              fontFamily: monoFont,
+              fontSize: '15px',
+              fontWeight: 'bold',
+              lineHeight: '1.55',
+            }}
+          >
+            <div style={{ width: '360px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ width: '190px', textAlign: 'right' }}>SUB TOTAL :</span>
+                <span style={{ width: '150px', textAlign: 'right' }}>{formatAmount2(totals.total)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ width: '190px', textAlign: 'right' }}>DISCOUNT :</span>
+                <span style={{ width: '150px', textAlign: 'right' }}>{formatAmount2(totals.discount)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ width: '190px', textAlign: 'right' }}>After Discount :</span>
+                <span style={{ width: '150px', textAlign: 'right' }}>{formatAmount2(totals.taxableAmount)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ width: '190px', textAlign: 'right' }}>
+                  CGST % {formatAmount2(halfGstRate)} :
+                </span>
+                <span style={{ width: '150px', textAlign: 'right' }}>{formatAmount2(cgstAmount)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ width: '190px', textAlign: 'right' }}>
+                  SGST % {formatAmount2(halfGstRate)} :
+                </span>
+                <span style={{ width: '150px', textAlign: 'right' }}>{formatAmount2(sgstAmount)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ width: '190px', textAlign: 'right' }}>TOTAL :</span>
+                <span style={{ width: '150px', textAlign: 'right' }}>{formatAmount2(totals.grandTotal)}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Grand Total, In Words, Terms & Email */}
+          <div style={{ borderTop: '1.5px solid #222222', paddingTop: '8px', fontFamily: monoFont }}>
+            <div style={{ fontSize: '21px', fontWeight: 'bold', letterSpacing: '0.5px', marginBottom: '4px' }}>
+              <span>TOTAL-</span>
+              <span style={{ marginLeft: '14px' }}>{formatAmount2(totals.grandTotal)}</span>
+            </div>
+
+            <div style={{ fontSize: '13.5px', fontWeight: 'bold', marginBottom: '8px' }}>
+              <span>IN WORDS :</span>
+              <span style={{ marginLeft: '12px' }}>{numberToIndianWords(totals.grandTotal)}</span>
+            </div>
+
+            <div style={{ fontSize: '13px', fontWeight: 'bold', lineHeight: '1.4', marginBottom: '12px' }}>
+              <div style={{ textDecoration: 'underline', marginBottom: '2px' }}>Terms &amp; conditions</div>
+              <div>Once Goods sold cannot be taken back or Exchange</div>
+              <div>No Colour Guarantee</div>
+              <div>Once you confirm the Proof is Correct we dont take any correction responsibility</div>
+            </div>
+
+            <div
+              style={{
+                textAlign: 'center',
+                fontFamily: '"Brush Script MT", "Segoe Script", cursive',
+                fontSize: '18px',
+                fontWeight: 'bold',
+                color: '#1b1d0f',
+                display: 'flex',
+                justifyContent: 'center',
+                gap: '24px',
+                paddingBottom: '4px',
+              }}
+            >
+              <span>www.sappcreation.com</span>
+              <span>e.mail: sappcreation.tpj@gmail.com</span>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Footer */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '40px', fontFamily: 'Arial, sans-serif' }}>
-        <div style={{ fontSize: '12px', color: '#151965', alignSelf: 'flex-end' }}>
-          <div style={{ fontWeight: 'bold' }}>Terms &amp; Conditions:</div>
-          <div>Thank you for your business!</div>
-        </div>
-        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-          <div style={{ color: '#151965', fontSize: '13px', marginBottom: '2px' }}>For Sapp Creation</div>
-          <img src={signatureImg} alt="Signature" style={{ maxHeight: '58px', objectFit: 'contain', margin: '2px 0' }} />
-          <div style={{ color: '#151965', fontWeight: 'bold', fontSize: '14px' }}>Authorised Signatory</div>
-        </div>
+      {/* Bottom Olive Services Footer */}
+      <div
+        style={{
+          color: '#ffffff',
+          textAlign: 'center',
+          fontSize: '13px',
+          fontWeight: 'bold',
+          lineHeight: '1.4',
+          paddingTop: '10px',
+          fontFamily: '"Trebuchet MS", Arial, sans-serif',
+        }}
+      >
+        <div>Our Services: Wedding Invitations, Multicolor Designing,</div>
+        <div>VIP Visiting Card, Id Cards, Bags &amp; Offset Printing, Notice, Flex, Calender &amp; Photo Frame Gifts.</div>
       </div>
     </div>
   );
 });
 
 // Isolated Modal Form so typing stays fast and responsive
-const GstBillModal = React.memo(({ show, onHide, editingBill, nextBillNumber, jobTypes, onSaved }) => {
+const GstBillModal = React.memo(({ show, onHide, editingBill, nextBillNumber, jobTypes, companyByPhone, onSaved }) => {
   const [companyName, setCompanyName] = useState('');
+  const [companyGstNumber, setCompanyGstNumber] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [items, setItems] = useState([createEmptyItem()]);
   const [discount, setDiscount] = useState('0');
   const [gstPercentage, setGstPercentage] = useState('18');
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [phoneSuggestions, setPhoneSuggestions] = useState([]);
+  const [showPhoneSuggestions, setShowPhoneSuggestions] = useState(false);
 
   useEffect(() => {
     if (show) {
       if (editingBill) {
         setCompanyName(editingBill.companyName || '');
+        setCompanyGstNumber(editingBill.companyGstNumber || '');
+        setPhoneNumber(editingBill.phoneNumber || '');
         setItems(
           editingBill.items && editingBill.items.length > 0
             ? editingBill.items.map((it) => ({
@@ -390,16 +531,62 @@ const GstBillModal = React.memo(({ show, onHide, editingBill, nextBillNumber, jo
         setGstPercentage(editingBill.gstPercentage !== undefined ? String(editingBill.gstPercentage) : '18');
       } else {
         setCompanyName('');
+        setCompanyGstNumber('');
+        setPhoneNumber('');
         setItems([createEmptyItem()]);
         setDiscount('0');
         setGstPercentage('18');
       }
       setError('');
       setIsSaving(false);
+      setPhoneSuggestions([]);
+      setShowPhoneSuggestions(false);
     }
   }, [show, editingBill]);
 
   const totals = calculateBillTotals(items, discount, gstPercentage);
+
+  const handlePhoneChange = (e) => {
+    const val = e.target.value;
+    setPhoneNumber(val);
+
+    const digits = normalizePhone(val);
+    if (digits.length > 0 && companyByPhone) {
+      const matches = [];
+      for (const [savedDigits, info] of companyByPhone.entries()) {
+        if (savedDigits.includes(digits)) {
+          matches.push(info);
+          if (matches.length >= 8) break;
+        }
+      }
+      setPhoneSuggestions(matches);
+      setShowPhoneSuggestions(matches.length > 0);
+    } else {
+      setPhoneSuggestions([]);
+      setShowPhoneSuggestions(false);
+    }
+
+    if (digits.length >= 6 && companyByPhone && companyByPhone.has(digits)) {
+      const matched = companyByPhone.get(digits);
+      if (matched.companyName) {
+        setCompanyName(matched.companyName);
+      }
+      if (matched.companyGstNumber) {
+        setCompanyGstNumber(matched.companyGstNumber);
+      }
+    }
+  };
+
+  const handleSelectPhoneSuggestion = (suggestion) => {
+    setPhoneNumber(suggestion.phoneNumber || '');
+    if (suggestion.companyName) {
+      setCompanyName(suggestion.companyName);
+    }
+    if (suggestion.companyGstNumber) {
+      setCompanyGstNumber(suggestion.companyGstNumber);
+    }
+    setShowPhoneSuggestions(false);
+  };
 
   const handleItemChange = (index, field, value) => {
     setItems((prev) => {
@@ -446,6 +633,8 @@ const GstBillModal = React.memo(({ show, onHide, editingBill, nextBillNumber, jo
 
     const payload = {
       companyName: companyName.trim(),
+      companyGstNumber: companyGstNumber.trim().toUpperCase(),
+      phoneNumber: phoneNumber.trim(),
       items: items.map((it, idx) => ({
         serialNumber: idx + 1,
         item: it.item.trim(),
@@ -498,7 +687,43 @@ const GstBillModal = React.memo(({ show, onHide, editingBill, nextBillNumber, jo
 
           {/* Company & Bill Number */}
           <div className="row g-3 mb-4">
-            <div className="col-md-8">
+            <div className="col-md-6 position-relative">
+              <Form.Label className="fw-semibold">Company Mobile Number</Form.Label>
+              <Form.Control
+                type="tel"
+                autoComplete="off"
+                placeholder="e.g. 98765 43210"
+                value={phoneNumber}
+                onChange={handlePhoneChange}
+                onFocus={() => {
+                  if (phoneSuggestions.length > 0) setShowPhoneSuggestions(true);
+                }}
+                onBlur={() => setTimeout(() => setShowPhoneSuggestions(false), 200)}
+                className="bg-light"
+              />
+              {showPhoneSuggestions && (
+                <ul
+                  className="list-group position-absolute w-100 shadow-sm"
+                  style={{ zIndex: 1000, marginTop: '2px', maxHeight: '220px', overflowY: 'auto' }}
+                >
+                  {phoneSuggestions.map((suggestion) => (
+                    <li
+                      key={suggestion.digits}
+                      className="list-group-item list-group-item-action py-2"
+                      style={{ cursor: 'pointer' }}
+                      onMouseDown={() => handleSelectPhoneSuggestion(suggestion)}
+                    >
+                      <div className="fw-bold">{suggestion.phoneNumber}</div>
+                      <small className="text-muted">
+                        {suggestion.companyName}
+                        {suggestion.companyGstNumber ? ` - ${suggestion.companyGstNumber}` : ''}
+                      </small>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="col-md-6">
               <Form.Label className="fw-semibold">
                 Company Name <span className="text-danger">*</span>
               </Form.Label>
@@ -511,7 +736,17 @@ const GstBillModal = React.memo(({ show, onHide, editingBill, nextBillNumber, jo
                 className="bg-light"
               />
             </div>
-            <div className="col-md-4">
+            <div className="col-md-6">
+              <Form.Label className="fw-semibold">Company&apos;s GST Number</Form.Label>
+              <Form.Control
+                type="text"
+                placeholder="e.g. 33ABCDE1234F1Z5"
+                value={companyGstNumber}
+                onChange={(e) => setCompanyGstNumber(e.target.value.toUpperCase())}
+                className="bg-light"
+              />
+            </div>
+            <div className="col-md-6">
               <Form.Label className="fw-semibold">Invoice / Bill No</Form.Label>
               <Form.Control
                 type="text"
@@ -893,12 +1128,13 @@ const GstBilling = () => {
               <head>
                 <title>GST Bill #${bill.billNumber} - ${bill.companyName}</title>
                 <style>
-                  body { margin: 0; display: flex; justify-content: center; background: #fff; }
-                  img { width: 100%; max-width: 210mm; height: auto; }
+                  html, body { margin: 0; padding: 0; background: #fff; }
+                  body { display: flex; justify-content: center; align-items: flex-start; }
+                  img { width: 100%; max-width: 148mm; height: auto; display: block; }
                   @media print {
-                    @page { size: A4; margin: 0; }
-                    body { margin: 0; }
-                    img { width: 100%; height: auto; }
+                    @page { size: A5 portrait; margin: 0; }
+                    html, body { width: 148mm; height: 210mm; margin: 0; padding: 0; }
+                    img { width: 148mm; height: 210mm; object-fit: contain; }
                   }
                 </style>
               </head>
@@ -918,10 +1154,32 @@ const GstBilling = () => {
     }, 80);
   };
 
+  const companyByPhone = useMemo(() => {
+    const map = new Map();
+    for (const bill of bills) {
+      const digits = normalizePhone(bill.phoneNumber);
+      if (!digits) continue;
+      const existing = map.get(digits);
+      if (!existing) {
+        map.set(digits, {
+          digits,
+          phoneNumber: bill.phoneNumber || '',
+          companyName: bill.companyName || '',
+          companyGstNumber: bill.companyGstNumber || '',
+        });
+      } else if (!existing.companyGstNumber && bill.companyGstNumber) {
+        existing.companyGstNumber = bill.companyGstNumber;
+      }
+    }
+    return map;
+  }, [bills]);
+
   const filteredBills = bills.filter((bill) => {
     const q = searchTerm.trim().toLowerCase();
     if (!q) return true;
     const matchesCompany = (bill.companyName || '').toLowerCase().includes(q);
+    const matchesCompanyGst = (bill.companyGstNumber || '').toLowerCase().includes(q);
+    const matchesPhone = (bill.phoneNumber || '').toLowerCase().includes(q);
     const matchesNumber = String(bill.billNumber || '').includes(q);
     const matchesItem = (bill.items || []).some(
       (it) =>
@@ -929,7 +1187,7 @@ const GstBilling = () => {
         (it.description || '').toLowerCase().includes(q) ||
         (it.hsnCode || '').toLowerCase().includes(q)
     );
-    return matchesCompany || matchesNumber || matchesItem;
+    return matchesCompany || matchesCompanyGst || matchesPhone || matchesNumber || matchesItem;
   });
 
   return (
@@ -995,7 +1253,9 @@ const GstBilling = () => {
                   <thead className="bg-light">
                     <tr className="small text-muted text-uppercase">
                       <th>Invoice No</th>
+                      <th>Number</th>
                       <th>Company Name</th>
+                      <th>GST Number</th>
                       <th>Date</th>
                       <th className="text-center">Items</th>
                       <th className="text-end">Total</th>
@@ -1013,8 +1273,10 @@ const GstBilling = () => {
                             #{bill.billNumber}
                           </span>
                         </td>
+                        <td className="text-muted small">{bill.phoneNumber || '-'}</td>
                         <td className="fw-semibold">{bill.companyName}</td>
-                        <td className="text-muted small">{formatDateDisplay(bill.billDate || bill.createdAt)}</td>
+                        <td className="text-muted small">{bill.companyGstNumber || '-'}</td>
+                        <td className="text-muted small text-nowrap">{formatDateDisplay(bill.billDate || bill.createdAt)}</td>
                         <td className="text-center">{bill.items?.length || 0}</td>
                         <td className="text-end">{formatCurrency(bill.total)}</td>
                         <td className="text-end text-danger">
@@ -1026,7 +1288,14 @@ const GstBilling = () => {
                         </td>
                         <td className="text-end fw-bold text-success">{formatCurrency(bill.grandTotal)}</td>
                         <td>
-                          <div className="d-flex justify-content-center gap-1">
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(3, auto)',
+                              gap: '4px',
+                              justifyContent: 'center',
+                            }}
+                          >
                             <Button
                               variant="outline-secondary"
                               size="sm"
@@ -1089,6 +1358,8 @@ const GstBilling = () => {
                       <span className="text-muted small">{formatDateDisplay(bill.billDate || bill.createdAt)}</span>
                     </div>
                     <div className="small text-muted mb-2">
+                      <div>Company Mobile Number: {bill.phoneNumber || '-'}</div>
+                      <div>Company&apos;s GST Number: {bill.companyGstNumber || '-'}</div>
                       <div>Items: {bill.items?.length || 0}</div>
                       <div>Total: {formatCurrency(bill.total)}</div>
                       <div>Discount: {formatCurrency(bill.discount)}</div>
@@ -1134,6 +1405,7 @@ const GstBilling = () => {
         editingBill={editingBill}
         nextBillNumber={nextBillNumber}
         jobTypes={jobTypes}
+        companyByPhone={companyByPhone}
         onSaved={handleSaved}
       />
 
@@ -1142,30 +1414,53 @@ const GstBilling = () => {
         show={Boolean(viewBill)}
         onHide={() => setViewBill(null)}
         centered
-        size="lg"
         contentClassName="border-0 rounded-4 shadow-lg"
       >
-        <Modal.Header closeButton className="border-0 pb-0">
-          <Modal.Title className="fw-bold">
+        <Modal.Header closeButton className="border-0 pb-2">
+          <Modal.Title className="fw-bold fs-5">
             GST Invoice #{viewBill?.billNumber}
           </Modal.Title>
         </Modal.Header>
-        <Modal.Body className="overflow-auto d-flex justify-content-center bg-light p-3">
-          <div style={{ transformOrigin: 'top center', boxShadow: '0 4px 20px rgba(0,0,0,0.08)' }}>
-            <GstInvoiceSheet bill={viewBill} />
-          </div>
+        <Modal.Body className="d-flex justify-content-center align-items-center bg-light p-2 overflow-hidden">
+          {viewBill && (() => {
+            const availW = typeof window !== 'undefined' ? Math.min(window.innerWidth - 48, 460) : 440;
+            const availH = typeof window !== 'undefined' ? Math.max(window.innerHeight - 190, 360) : 560;
+            const scale = Math.min(availW / 794, availH / 1080, 0.56);
+            return (
+              <div
+                style={{
+                  width: `${Math.round(794 * scale)}px`,
+                  height: `${Math.round(1080 * scale)}px`,
+                  boxShadow: '0 4px 18px rgba(0,0,0,0.12)',
+                  overflow: 'hidden',
+                  backgroundColor: '#9db92a',
+                  flexShrink: 0,
+                }}
+              >
+                <div
+                  style={{
+                    width: '794px',
+                    transform: `scale(${scale})`,
+                    transformOrigin: 'top left',
+                  }}
+                >
+                  <GstInvoiceSheet bill={viewBill} />
+                </div>
+              </div>
+            );
+          })()}
         </Modal.Body>
-        <Modal.Footer className="border-0">
-          <Button variant="light" onClick={() => setViewBill(null)}>
+        <Modal.Footer className="border-0 pt-2">
+          <Button variant="light" size="sm" onClick={() => setViewBill(null)}>
             Close
           </Button>
           {viewBill && (
             <>
-              <Button variant="outline-dark" onClick={() => handlePrint(viewBill)}>
-                <Printer size={16} className="me-1" /> Print
+              <Button variant="outline-dark" size="sm" onClick={() => handlePrint(viewBill)}>
+                <Printer size={15} className="me-1" /> Print
               </Button>
-              <Button variant="primary" onClick={() => handleDownload(viewBill)}>
-                <Download size={16} className="me-1" /> Download PNG
+              <Button variant="primary" size="sm" onClick={() => handleDownload(viewBill)}>
+                <Download size={15} className="me-1" /> Download PNG
               </Button>
             </>
           )}

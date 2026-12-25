@@ -21,6 +21,8 @@ const gstBillSchema = new mongoose.Schema(
   {
     billNumber: { type: Number, required: true, unique: true },
     companyName: { type: String, required: true, trim: true },
+    companyGstNumber: { type: String, default: '', trim: true },
+    phoneNumber: { type: String, default: '', trim: true },
     billDate: { type: Date, default: Date.now },
     items: { type: [gstBillItemSchema], default: [] },
     total: { type: Number, required: true, default: 0 },
